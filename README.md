@@ -48,6 +48,12 @@ site to a Git repository: `netlify.toml` already tells Netlify how to build.
 - **Birthdays this month** shown under the tree title.
 - **Inti peru and native village** as optional profile fields; search matches them.
 - **WhatsApp invite** link in the Share dialog.
+- **Date of passing, life events and stories** on each profile, saved inside the tree. People
+  who have passed are shown muted on the tree and listed under "Remembering this month".
+- **Family timeline:** every dated birth, event and passing in order (More menu).
+- **Print tree:** the whole tree on one landscape page (More menu, or the browser's Print).
+- **Kids' quiz:** "what do you call this relative?" using the family's own people (More menu).
+- **Find duplicates:** people with the same name and compatible birth dates (More menu).
 - `te.ttf` is the same font and version from the Noto repository, not the identical file.
 
 ## Sharing by email: how it works
@@ -68,6 +74,6 @@ who owns the account. Turn "Confirm email" back on (with a custom SMTP provider)
 npm test
 ```
 Builds the site and drives it in headless Chrome against a simulated backend: welcome page,
-sample tree, sign-up and sign-in errors, account menu, member dialog, sharing by email and the
-account-ID fallback. Set `CHROME=/path/to/chrome` if Chrome is not at /usr/bin/google-chrome,
+sample tree, timeline, quiz, printing to PDF, sign-up and sign-in errors, account menu, member
+dialog, profile extras, duplicates, sharing by email with the account-ID fallback, and file import. Set `CHROME=/path/to/chrome` if Chrome is not at /usr/bin/google-chrome,
 and `SHOTS=some-folder` to save screenshots.

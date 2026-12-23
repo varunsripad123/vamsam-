@@ -205,6 +205,8 @@ byId(`logout`).onclick = async () => {
   }
 };
 // ---- Loading, validating and saving trees ----
+const EVENT_KINDS = [`marriage`, `education`, `work`, `moved`, `other`],
+  ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function validateTree(e) {
   if (!Array.isArray(e.people) || !e.people.length || e.people.length > 15e3)
     throw Error(`Invalid tree size`);
@@ -225,6 +227,41 @@ function validateTree(e) {
     // optional text fields added after the first version: inti peru and native village
     for (let e of [`house`, `village`])
       if (n[e] != null && (typeof n[e] != `string` || n[e].length > 70)) throw Error(`Invalid profile`);
+    // optional: date of passing, life events and stories
+    if (n.death != null && !(typeof n.death == `string` && ISO_DATE.test(n.death)))
+      throw Error(`Invalid profile`);
+    if (
+      n.events != null &&
+      (!Array.isArray(n.events) ||
+        n.events.length > 40 ||
+        n.events.some(
+          (event) =>
+            !event ||
+            !EVENT_KINDS.includes(event.kind) ||
+            typeof event.date != `string` ||
+            (event.date && !ISO_DATE.test(event.date)) ||
+            typeof event.note != `string` ||
+            event.note.length > 120,
+        ))
+    )
+      throw Error(`Invalid life event`);
+    if (
+      n.stories != null &&
+      (!Array.isArray(n.stories) ||
+        n.stories.length > 30 ||
+        n.stories.some(
+          (story) =>
+            !story ||
+            typeof story.title != `string` ||
+            story.title.length > 80 ||
+            typeof story.text != `string` ||
+            !story.text ||
+            story.text.length > 4000 ||
+            typeof story.at != `string` ||
+            story.at.length > 30,
+        ))
+    )
+      throw Error(`Invalid story`);
     for (let e of [`parents`, `sibs`, `partners`])
       if (!Array.isArray(n[e]) || n[e].some((e) => !t.has(e) || e === n.id))
         throw Error(`Invalid family link`);
@@ -241,7 +278,7 @@ function refreshToolbar() {
     // with no tree open there is nothing to pick, search or go back to
     (treeSelect.hidden = !treeSelect.options.length),
     (searchInput.hidden = !currentTree),
-    (byId(`relateBtn`).hidden = !currentTree),
+    (byId(`moreMenu`).hidden = !currentTree),
     currentTree || (byId(`moments`).hidden = !0),
     currentTree || (backToMeBtn.hidden = !0),
     (viewportEl.hidden = zoomBar.hidden = !currentTree),
@@ -402,6 +439,9 @@ function parseFamilyFile(e) {
         sibs: c,
         house,
         village,
+        death,
+        events,
+        stories,
       }) => ({
         id: e,
         name: t,
@@ -414,6 +454,9 @@ function parseFamilyFile(e) {
         sibs: c,
         ...(house ? { house } : {}),
         ...(village ? { village } : {}),
+        ...(death ? { death } : {}),
+        ...(events ? { events } : {}),
+        ...(stories ? { stories } : {}),
       }),
     ),
   };
@@ -454,7 +497,7 @@ function personCard(e, t) {
   let n = document.createElement(`button`),
     [r, i] = family.relation(e.id);
   return (
-    (n.className = `person` + (e.id === focusId ? ` me` : ``)),
+    (n.className = `person` + (e.id === focusId ? ` me` : ``) + (e.death ? ` late` : ``)),
     (n.innerHTML =
       (e.pic ? `<img alt="">` : avatarSvg(e.avatar)) +
       `<span><b></b><em lang="te"></em><small></small></span>`),
@@ -767,6 +810,7 @@ function openMemberDialog(e, t) {
       (relativeOfSelect.value = t.id),
       refreshRelativeOptions());
   }
+  prepareProfileExtras(n, t, i);
   ((photoValue = n ? t.pic : ``),
     renderPhotoPreview(),
     i && (clearPhotoBtn.hidden = !0),
@@ -826,6 +870,7 @@ function openMemberDialog(e, t) {
         let value = input.value.trim();
         value ? (n[key] = value) : delete n[key];
       }
+      collectProfileExtras(n);
       dialogMode === `add` &&
         attach(
           e,
@@ -917,8 +962,8 @@ function showWelcome() {
 const accountMenu = byId(`accountMenu`);
 // close the account menu when anything else is clicked, or after choosing an action in it
 document.addEventListener(`click`, (event) => {
-  if (accountMenu.open && (!accountMenu.contains(event.target) || event.target.closest(`#session button`)))
-    accountMenu.open = !1;
+  for (const menu of [accountMenu, byId(`moreMenu`)])
+    if (menu.open && (!menu.contains(event.target) || event.target.closest(`section button`))) menu.open = !1;
 });
 
 // A made-up family that signed-out visitors can explore. Nothing in it is saved.
@@ -940,9 +985,25 @@ function sampleTree() {
     name: `Sample family`,
     me: `s-me`,
     people: [
-      person(`s-gf`, `Venkata Rao`, `M`, `1938-04-12`, 0, { partners: [`s-gm`] }),
+      person(`s-gf`, `Venkata Rao`, `M`, `1938-04-12`, 0, {
+        partners: [`s-gm`],
+        death: `2015-08-21`,
+        village: `Tenali`,
+        events: [{ kind: `work`, date: `1960-06-01`, note: `Began teaching at the village school` }],
+        stories: [
+          {
+            title: `The mango orchard`,
+            text: `Every summer he gathered all the grandchildren under the big mango tree and told stories until the lamps were lit.`,
+            at: `2026-01-01`,
+          },
+        ],
+      }),
       person(`s-gm`, `Lakshmi`, `F`, `1942-09-03`, 1),
-      person(`s-dad`, `Ramesh`, `M`, `1965-01-20`, 2, { parents: [`s-gf`, `s-gm`], partners: [`s-mom`] }),
+      person(`s-dad`, `Ramesh`, `M`, `1965-01-20`, 2, {
+        parents: [`s-gf`, `s-gm`],
+        partners: [`s-mom`],
+        events: [{ kind: `marriage`, date: `1990-05-18`, note: `Married Sujatha in Vijayawada` }],
+      }),
       person(`s-aunt`, `Padma`, `F`, `1968-06-15`, 3, { parents: [`s-gf`, `s-gm`], sibs: [`s-dad`] }),
       person(`s-mom`, `Sujatha`, `F`, `1969-11-08`, 6),
       person(`s-me`, `Arjun`, `M`, `1993-03-27`, 4, { parents: [`s-dad`, `s-mom`], partners: [`s-wife`] }),
@@ -1086,23 +1147,31 @@ async function grantAccess() {
   }
 }
 
-// ---- Birthdays this month ----
+// ---- Birthdays and remembrance this month ----
 function renderMoments() {
   const line = byId(`moments`),
     now = new Date(),
     month = now.getMonth() + 1,
     monthName = now.toLocaleString(`en`, { month: `short` });
-  const birthdays = currentTree.people
-    .filter((person) => person.birth && +person.birth.slice(5, 7) === month)
-    .map((person) => ({ name: person.name, day: +person.birth.slice(8, 10) }))
-    .sort((a, b) => a.day - b.day);
-  line.hidden = !birthdays.length;
-  line.textContent = birthdays.length
-    ? `Birthdays this month: ` +
-      birthdays
-        .map(({ name, day }) => `${name} (${day} ${monthName}${day === now.getDate() ? `, today` : ``})`)
-        .join(` · `)
-    : ``;
+  const thisMonth = (field, people) =>
+    people
+      .filter((person) => person[field] && +person[field].slice(5, 7) === month)
+      .map((person) => ({ name: person.name, day: +person[field].slice(8, 10) }))
+      .sort((a, b) => a.day - b.day)
+      .map(({ name, day }) => `${name} (${day} ${monthName}${day === now.getDate() ? `, today` : ``})`)
+      .join(` · `);
+  const birthdays = thisMonth(
+      `birth`,
+      currentTree.people.filter((person) => !person.death),
+    ),
+    remembering = thisMonth(`death`, currentTree.people);
+  line.textContent = [
+    birthdays && `Birthdays this month: ` + birthdays,
+    remembering && `Remembering this month: ` + remembering,
+  ]
+    .filter(Boolean)
+    .join(`\n`);
+  line.hidden = !line.textContent;
 }
 
 // ---- How are we related? ----
@@ -1147,3 +1216,320 @@ byId(`relateBtn`).onclick = () => {
   byId(`relate`).showModal();
 };
 relateA.onchange = relateB.onchange = showRelation;
+
+// ---- Date of passing, life events and stories (kept inside each profile) ----
+const EVENT_LABELS = {
+  marriage: `Marriage`,
+  education: `Education`,
+  work: `Work`,
+  moved: `Moved`,
+  other: `Other`,
+};
+const deathInput = byId(`death`);
+let draftEvents = [],
+  draftStories = [],
+  extrasReadOnly = !1;
+const formatDate = (iso) =>
+  new Date(iso + `T00:00:00`).toLocaleDateString(`en-GB`, {
+    day: `numeric`,
+    month: `short`,
+    year: `numeric`,
+  });
+
+// called whenever the member dialog opens
+function prepareProfileExtras(isEdit, person, readOnly) {
+  extrasReadOnly = !!readOnly;
+  deathInput.value = (isEdit && person.death) || ``;
+  draftEvents = isEdit ? structuredClone(person.events || []) : [];
+  draftStories = isEdit ? structuredClone(person.stories || []) : [];
+  byId(`deathLabel`).hidden = dialogMode === `new` || (extrasReadOnly && !deathInput.value);
+  byId(`eventsBox`).hidden = !isEdit || (extrasReadOnly && !draftEvents.length);
+  byId(`storiesBox`).hidden = !isEdit || (extrasReadOnly && !draftStories.length);
+  byId(`eventAdd`).hidden = byId(`storyAdd`).hidden = extrasReadOnly;
+  renderEntries();
+}
+function renderEntries() {
+  const entry = (title, body, remove) => {
+    const box = document.createElement(`div`),
+      heading = document.createElement(`b`);
+    box.className = `entry`;
+    if (!extrasReadOnly) {
+      const button = document.createElement(`button`);
+      button.type = `button`;
+      button.textContent = `Remove`;
+      button.onclick = remove;
+      box.append(button);
+    }
+    heading.textContent = title;
+    box.append(heading);
+    if (body) {
+      const text = document.createElement(`p`);
+      text.textContent = body;
+      box.append(text);
+    }
+    return box;
+  };
+  const drop = (list, item) => () => {
+    list.splice(list.indexOf(item), 1);
+    renderEntries();
+  };
+  byId(`eventList`).replaceChildren(
+    ...[...draftEvents]
+      .sort((a, b) => (a.date || `9999`).localeCompare(b.date || `9999`))
+      .map((event) =>
+        entry(
+          EVENT_LABELS[event.kind] + (event.date ? ` · ` + formatDate(event.date) : ``),
+          event.note,
+          drop(draftEvents, event),
+        ),
+      ),
+  );
+  byId(`storyList`).replaceChildren(
+    ...draftStories.map((story) => entry(story.title || `Story`, story.text, drop(draftStories, story))),
+  );
+}
+function addEvent() {
+  const note = byId(`eventNote`).value.trim(),
+    date = byId(`eventDate`).value;
+  if (!note && !date) return alert(`Add a date or some details for the event.`);
+  if (draftEvents.length >= 40) return alert(`This profile has the most life events it can hold.`);
+  draftEvents.push({ kind: byId(`eventKind`).value, date, note });
+  byId(`eventNote`).value = byId(`eventDate`).value = ``;
+  renderEntries();
+}
+function addStory() {
+  const text = byId(`storyText`).value.trim();
+  if (!text) return alert(`Write the story first.`);
+  if (draftStories.length >= 30) return alert(`This profile has the most stories it can hold.`);
+  draftStories.push({
+    title: byId(`storyTitle`).value.trim(),
+    text,
+    at: new Date().toISOString().slice(0, 10),
+  });
+  byId(`storyTitle`).value = byId(`storyText`).value = ``;
+  renderEntries();
+}
+byId(`eventAddBtn`).onclick = addEvent;
+byId(`storyAddBtn`).onclick = addStory;
+
+// called when the member dialog is saved, before the tree is stored
+function collectProfileExtras(person) {
+  if (dialogMode === `new`) return;
+  if (dialogMode === `edit`) {
+    // anything typed but not yet added still counts
+    if (byId(`storyText`).value.trim()) addStory();
+    if (byId(`eventNote`).value.trim() || byId(`eventDate`).value) addEvent();
+  }
+  const death = deathInput.value;
+  if (death && person.birth && death < person.birth)
+    throw Error(`The date of passing is before the birth date.`);
+  death ? (person.death = death) : delete person.death;
+  if (dialogMode === `edit`) {
+    draftEvents.length ? (person.events = draftEvents) : delete person.events;
+    draftStories.length ? (person.stories = draftStories) : delete person.stories;
+  }
+}
+
+// ---- Family timeline ----
+function familyTimeline() {
+  const items = [];
+  for (const person of currentTree.people) {
+    if (person.birth) items.push({ date: person.birth, text: `${person.name} was born` });
+    for (const event of person.events || [])
+      if (event.date)
+        items.push({
+          date: event.date,
+          text: `${person.name}: ${EVENT_LABELS[event.kind]}${event.note ? ` · ` + event.note : ``}`,
+        });
+    if (person.death) items.push({ date: person.death, text: `${person.name} passed away` });
+  }
+  return items.sort((a, b) => a.date.localeCompare(b.date));
+}
+byId(`timelineBtn`).onclick = () => {
+  const out = byId(`timelineOut`),
+    items = familyTimeline();
+  out.replaceChildren();
+  if (!items.length) out.textContent = `Add birth dates or life events to see the family timeline.`;
+  let year = ``;
+  for (const item of items) {
+    if (item.date.slice(0, 4) !== year) {
+      year = item.date.slice(0, 4);
+      const heading = document.createElement(`h4`);
+      heading.textContent = year;
+      out.append(heading);
+    }
+    const row = document.createElement(`p`),
+      when = document.createElement(`time`);
+    when.dateTime = item.date;
+    when.textContent = new Date(item.date + `T00:00:00`).toLocaleDateString(`en-GB`, {
+      day: `numeric`,
+      month: `short`,
+    });
+    row.append(when, ` ` + item.text);
+    out.append(row);
+  }
+  byId(`timeline`).showModal();
+};
+
+// ---- Print the whole tree on one landscape page ----
+// The screen view only draws the cards that are in view, so before printing every card is drawn
+// and the tree is scaled to fit; afterwards the normal view is restored.
+addEventListener(`beforeprint`, () => {
+  if (!currentTree || accountEl.hidden) return;
+  setListMode(!1);
+  for (const slot of cardSlots)
+    if (!slot.el) {
+      slot.el = personCard(slot.p, slot);
+      treeCanvas.append(slot.el);
+    }
+  const scale = Math.min(1, 1000 / canvasWidth, 540 / canvasHeight); // fits A4 and Letter landscape
+  stageEl.style.width = canvasWidth * scale + `px`;
+  stageEl.style.height = canvasHeight * scale + `px`;
+  treeCanvas.style.transform = `scale(` + scale + `)`;
+});
+addEventListener(`afterprint`, () => {
+  if (currentTree && !accountEl.hidden) setZoom(zoom);
+});
+byId(`printBtn`).onclick = () => print();
+
+// ---- Kids' quiz: what do you call this relative? ----
+const QUIZ_POOL = [
+  [`అమ్మ`, `Mother`],
+  [`నాన్న`, `Father`],
+  [`అక్క`, `Elder sister`],
+  [`అన్నయ్య`, `Elder brother`],
+  [`తాతయ్య`, `Grandfather`],
+  [`అమ్మమ్మ`, `Maternal grandmother`],
+  [`మేనమామ`, `Mother’s brother`],
+  [`పిన్ని`, `Mother’s younger sister`],
+  [`బాబాయి`, `Father’s younger brother`],
+  [`మేనత్త`, `Father’s sister`],
+];
+let quiz = null;
+const shuffled = (list) => {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+};
+function startQuiz() {
+  // only relatives with a single clear term, as seen by the person the tree is viewed from
+  const candidates = currentTree.people
+    .filter((person) => person.id !== focusId)
+    .map((person) => ({ person, terms: family.relation(person.id) }))
+    .filter(({ terms }) => !terms[1].includes(` › `));
+  quiz = { all: candidates, questions: shuffled(candidates).slice(0, 5), index: 0, score: 0 };
+  showQuizQuestion();
+  byId(`quiz`).open || byId(`quiz`).showModal();
+}
+function showQuizQuestion() {
+  const progress = byId(`quizProgress`),
+    question = byId(`quizQuestion`),
+    options = byId(`quizOptions`),
+    feedback = byId(`quizFeedback`),
+    next = byId(`quizNext`);
+  options.replaceChildren();
+  feedback.textContent = ``;
+  next.hidden = !0;
+  if (!quiz.questions.length) {
+    progress.textContent = ``;
+    question.textContent = `Add a few more relatives to play the quiz.`;
+    return;
+  }
+  if (quiz.index >= quiz.questions.length) {
+    progress.textContent = ``;
+    question.textContent = `You got ${quiz.score} out of ${quiz.questions.length}!`;
+    next.textContent = `Play again`;
+    next.hidden = !1;
+    next.onclick = startQuiz;
+    return;
+  }
+  const { person, terms } = quiz.questions[quiz.index];
+  progress.textContent = `Question ${quiz.index + 1} of ${quiz.questions.length} · Score ${quiz.score}`;
+  question.textContent = `${family.nodes.get(focusId).name}, what do you call ${person.name}?`;
+  // three wrong answers: other terms from this family first, then common ones
+  const wrong = [];
+  for (const candidate of [...shuffled(quiz.all.map((c) => c.terms)), ...shuffled(QUIZ_POOL)])
+    if (wrong.length < 3 && candidate[0] !== terms[0] && !wrong.some((w) => w[0] === candidate[0]))
+      wrong.push(candidate);
+  for (const choice of shuffled([terms, ...wrong])) {
+    const button = document.createElement(`button`),
+      telugu = document.createElement(`em`),
+      english = document.createElement(`small`);
+    button.type = `button`;
+    telugu.lang = `te`;
+    telugu.textContent = choice[0];
+    english.textContent = choice[1];
+    button.append(telugu, english);
+    button.onclick = () => {
+      const correct = choice === terms;
+      for (const other of options.children) other.disabled = !0;
+      button.className = correct ? `right` : `wrong`;
+      if (!correct)
+        [...options.children].find((other) => other.firstChild.textContent === terms[0]).className = `right`;
+      correct && quiz.score++;
+      feedback.textContent = correct
+        ? `Yes! ${person.name} is your ${terms[0]} (${terms[1]}).`
+        : `Not quite. ${person.name} is your ${terms[0]} (${terms[1]}).`;
+      quiz.index++;
+      next.textContent = quiz.index >= quiz.questions.length ? `See my score` : `Next`;
+      next.hidden = !1;
+      next.onclick = showQuizQuestion;
+    };
+    options.append(button);
+  }
+}
+byId(`quizBtn`).onclick = startQuiz;
+
+// ---- Find people who may have been added twice ----
+function findDuplicates() {
+  const groups = new Map();
+  for (const person of currentTree.people) {
+    const key =
+      person.name
+        .toLowerCase()
+        .replace(/[.\s]+/g, ` `)
+        .trim() +
+      `|` +
+      person.sex;
+    groups.set(key, [...(groups.get(key) || []), person]);
+  }
+  const pairs = [];
+  for (const group of groups.values())
+    for (let i = 0; i < group.length; i++)
+      for (let j = i + 1; j < group.length; j++)
+        if (!group[i].birth || !group[j].birth || group[i].birth === group[j].birth)
+          pairs.push([group[i], group[j]]);
+  return pairs;
+}
+byId(`dupesBtn`).onclick = () => {
+  const out = byId(`dupesOut`),
+    pairs = findDuplicates(),
+    describe = (person) =>
+      family.relation(person.id)[1] + (person.birth ? `, born ${person.birth.slice(0, 4)}` : ``);
+  out.replaceChildren();
+  if (!pairs.length) out.textContent = `No likely duplicates found.`;
+  for (const [first, second] of pairs) {
+    const box = document.createElement(`div`),
+      heading = document.createElement(`b`),
+      detail = document.createElement(`p`);
+    box.className = `entry`;
+    heading.textContent = `${first.name} appears twice`;
+    detail.textContent = `${describe(first)}\n${describe(second)}`;
+    box.append(heading, detail);
+    [first, second].forEach((person, index) => {
+      const button = document.createElement(`button`);
+      button.type = `button`;
+      button.textContent = index ? `Open second profile` : `Open first profile`;
+      button.onclick = () => {
+        byId(`dupes`).close();
+        openMemberDialog(`edit`, person);
+      };
+      box.append(button);
+    });
+    out.append(box);
+  }
+  byId(`dupes`).showModal();
+};

@@ -4,6 +4,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import puppeteer from 'puppeteer-core';
 const dist = path.resolve(process.argv[2] || 'dist');
 const shots = process.env.SHOTS;
@@ -24,9 +25,11 @@ const user = { id: uid, aud: 'authenticated', role: 'authenticated', email: 'tes
 const session = { access_token: jwt, token_type: 'bearer', expires_in: 3600, expires_at: now + 3600, refresh_token: 'r1', user };
 const P = (id, name, sex, extra = {}) => ({ id, name, sex, birth: '', pic: '', parents: [], partners: [], sibs: [], avatar: sex === 'M' ? 4 : 5, ...extra });
 const treeId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-const people = [P('p1', 'Test Me', 'M', { parents: ['p2', 'p3'], birth: '1990-01-01' }), P('p2', 'Test Father', 'M', { partners: ['p3'] }), P('p3', 'Test Mother', 'F', { birth: '1962-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-15', village: 'Guntur', house: 'Kota' }), P('p4', 'Test Sister', 'F', { parents: ['p2', 'p3'], sibs: ['p1'], birth: '1995-01-01' })];
+const people = [P('p1', 'Test Me', 'M', { parents: ['p2', 'p3'], birth: '1990-01-01' }), P('p2', 'Test Father', 'M', { partners: ['p3'] }), P('p3', 'Test Mother', 'F', { birth: '1962-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-15', village: 'Guntur', house: 'Kota' }), P('p4', 'Test Sister', 'F', { parents: ['p2', 'p3'], sibs: ['p1'], birth: '1995-01-01' }), P('p5', 'test  sister', 'F', { parents: ['p2', 'p3'], sibs: ['p1'] })];
 const row = { id: treeId, title: 'TEST TREE', body: { me: 'p1', people }, owner_id: uid, editors: [], viewers: [], revision: 3 };
 const calls = [];
+let imported = null;
+const thisMonth = String(new Date().getMonth() + 1).padStart(2, '0');
 let signupBehaviour = 'session', rpcInstalled = true, hasTrees = true;
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--headless=new'] });
 const page = await browser.newPage();
@@ -62,6 +65,7 @@ page.on('request', req => {
     return json(200, 'ok');
   }
   if (u.pathname === '/rest/v1/family_trees') {
+    if (req.method() === 'POST') { imported = body; return json(201, { id: body.id, revision: 1, owner_id: uid, editors: [], viewers: [] }); }
     if (req.method() === 'PATCH') { Object.assign(row, body); return json(200, [{ id: row.id, revision: row.revision, owner_id: row.owner_id, editors: row.editors, viewers: row.viewers }]); }
     const select = u.searchParams.get('select');
     if (select === 'id,title') return json(200, hasTrees ? [{ id: treeId, title: 'TEST TREE' }] : []);
@@ -75,6 +79,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const txt = sel => page.$eval(sel, el => el.textContent.trim());
 const vis = sel => page.$eval(sel, el => !!(el.offsetWidth || el.offsetHeight));
 const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, name + '.png') }); };
+const more = async id => { if (!(await page.$eval('#moreMenu', d => d.open))) await page.click('#moreMenu summary'); await wait(100); await page.click(id); await wait(250); };
 const openMenu = async () => { if (!(await page.$eval('#accountMenu', d => d.open))) await page.click('#accountMenu summary'); await wait(100); };
 
 // ---- signed out: welcome page ----
@@ -87,7 +92,39 @@ out.sample = { banner: await vis('#sampleBar'), title: await txt('#titleText'), 
 await page.click('#tree .person'); await wait(200);
 out.sample.dialogReadOnly = await page.$eval('#personName', i => i.disabled) && !(await vis('#saveBtn'));
 out.sample.relationText = (await txt('#trail')).slice(0, 60);
+out.sample.lateCards = (await page.$$('#tree .person.late')).length;
+out.sample.readOnlyExtras = { events: await page.$$eval('#eventList .entry', e => e.map(x => x.textContent)), story: await page.$$eval('#storyList .entry b', e => e.map(x => x.textContent)), addHidden: !(await vis('#eventAdd')) && !(await vis('#storyAdd')), removeButtons: (await page.$$('#eventList button, #storyList button')).length, passing: await page.$eval('#death', i => i.value) };
 await page.click('#cancel'); await shot('2-sample');
+// timeline
+await more('#timelineBtn');
+out.sample.timeline = await page.$$eval('#timelineOut > *', els => els.map(e => e.textContent));
+await page.click('#timeline form button');
+// kids' quiz: every answer marked correct must be the right term for the person asked about
+const expectedTerm = { 'Venkata Rao': 'తాతయ్య', Lakshmi: 'నానమ్మ', Ramesh: 'నాన్న', Sujatha: 'అమ్మ', Padma: 'మేనత్త', Divya: 'చెల్లి', Meera: 'భార్య', Anika: 'కూతురు' };
+await more('#quizBtn');
+out.quiz = { rounds: [], allCorrectTermsMatch: true };
+for (let i = 0; i < 5; i++) {
+  const question = await txt('#quizQuestion');
+  const name = Object.keys(expectedTerm).find(n => question.includes('call ' + n + '?'));
+  const options = await page.$$eval('#quizOptions button em', e => e.map(x => x.textContent));
+  const pick = i % 2 ? options.indexOf(expectedTerm[name]) : (options.indexOf(expectedTerm[name]) + 1) % 4; // alternate wrong, right
+  await page.click('#quizOptions button:nth-child(' + (pick + 1) + ')'); await wait(100);
+  const marked = await page.$eval('#quizOptions .right em', e => e.textContent);
+  if (marked !== expectedTerm[name] || new Set(options).size !== 4 || !options.includes(expectedTerm[name])) out.quiz.allCorrectTermsMatch = false;
+  out.quiz.rounds.push(question.slice(0, 40) + ' -> ' + marked + (i % 2 ? ' (picked right)' : ' (picked wrong)'));
+  await page.click('#quizNext'); await wait(100);
+}
+out.quiz.final = await txt('#quizQuestion');
+await page.click('#quiz form button');
+// print: all cards drawn, one landscape page
+await page.emulateMediaType('print');
+await page.evaluate(() => dispatchEvent(new Event('beforeprint')));
+out.print = { cardsDrawn: (await page.$$('#tree .person')).length, toolbarHidden: !(await vis('#tools')) };
+const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+out.print.pages = (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+if (shots) fs.writeFileSync(path.join(shots, 'tree.pdf'), pdf);
+await page.evaluate(() => dispatchEvent(new Event('afterprint')));
+await page.emulateMediaType('screen');
 await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#exitSample')]);
 // ---- sign-in errors ----
 await page.type('#mail', 'test@example.com'); await page.type('#pw', 'wrong-password');
@@ -124,7 +161,7 @@ out.moments = await txt('#moments');
 await page.click('#members'); await page.$eval('#query', el => el.value = ''); await page.type('#query', 'guntur'); await wait(300);
 out.villageSearch = await page.$$eval('#list .person', els => els.map(e => e.querySelector('b').textContent));
 await page.click('#graph'); await wait(200);
-await page.click('#relateBtn'); await wait(200);
+await more('#relateBtn');
 await page.select('#relateA', 'p4'); await page.select('#relateB', 'p2'); await wait(200);
 out.relate = await page.$$eval('#relateOut > *', els => els.map(e => e.textContent));
 await page.click('#relate form button');
@@ -132,6 +169,33 @@ await page.click('#relate form button');
 await page.click('#tree .person.me'); await wait(300);
 await page.type('#village', 'Vijayawada'); await page.click('#saveBtn'); await wait(700);
 out.savedVillage = row.body.people.find(p => p.id === 'p1').village;
+// ---- date of passing, life event and story on a profile ----
+await page.evaluate(() => [...document.querySelectorAll('#tree .person')].find(c => c.textContent.includes('Test Father')).click()); await wait(300);
+await page.$eval('#death', (el, v) => { el.value = v; }, (new Date().getFullYear() - 1) + '-' + thisMonth + '-09');
+await page.select('#eventKind', 'moved'); await page.$eval('#eventDate', el => { el.value = '1988-03-02'; }); await page.type('#eventNote', 'Moved to Hyderabad'); await page.click('#eventAddBtn');
+await page.type('#storyTitle', 'First scooter'); await page.type('#storyText', 'He saved for two years to buy it.'); // left un-added on purpose: Save must keep it
+await page.click('#saveBtn'); await wait(800);
+const father = row.body.people.find(p => p.id === 'p2');
+out.extras = { death: father.death, events: father.events, story: father.stories && father.stories.map(s => s.title + ': ' + s.text), lateCard: (await page.$$('#tree .person.late')).length, moments: await txt('#moments') };
+await page.evaluate(() => [...document.querySelectorAll('#tree .person')].find(c => c.textContent.includes('Test Father')).click()); await wait(300);
+out.extras.reopened = { events: await page.$$eval('#eventList .entry b', e => e.map(x => x.textContent)), stories: await page.$$eval('#storyList .entry b', e => e.map(x => x.textContent)) };
+await page.click('#storyList .entry button'); await page.click('#saveBtn'); await wait(700);
+out.extras.storyRemoved = !row.body.people.find(p => p.id === 'p2').stories;
+// a date of passing before the birth date is refused
+await page.evaluate(() => [...document.querySelectorAll('#tree .person')].find(c => c.textContent.includes('Test Mother')).click()); await wait(300);
+await page.$eval('#death', el => { el.value = '1950-01-01'; }); await page.click('#saveBtn'); await wait(500);
+out.extras.badDateRefused = !row.body.people.find(p => p.id === 'p3').death && await page.$eval('#modal', d => d.open);
+await page.click('#cancel');
+// ---- duplicates ----
+await more('#dupesBtn');
+out.dupes = await page.$$eval('#dupesOut .entry', e => e.map(x => x.querySelector('b').textContent + ' | ' + x.querySelector('p').textContent.replace('\n', ' / ')));
+await page.click('#dupesOut .entry button'); await wait(300);
+out.dupesOpensProfile = await page.$eval('#personName', i => i.value);
+await page.click('#cancel');
+// ---- timeline on the signed-in tree ----
+await more('#timelineBtn');
+out.timeline = await page.$$eval('#timelineOut p', els => els.map(e => e.textContent));
+await page.click('#timeline form button');
 // ---- sharing by email ----
 await page.click('#team'); await wait(400);
 out.share = { whatsapp: decodeURIComponent(await page.$eval('#waInvite', a => a.href)).slice(0, 62), open: await page.$eval('#access', d => d.open), emailField: await vis('#shareEmail'), idFieldHidden: !(await vis('#editorID')) };
@@ -160,6 +224,12 @@ await page.type('#editorID', relative); await page.click('#grant'); await wait(5
 out.shareFallback.msg = await txt('#shareMsg');
 out.shareFallback.list = await page.$$eval('#editors button', b => b.map(x => x.textContent));
 await page.click('#closeAccess');
+// ---- importing a family file keeps the newer profile fields and drops unknown ones ----
+const importFile = path.join(os.tmpdir(), 'vamsam-import.json');
+fs.writeFileSync(importFile, JSON.stringify({ format: 'vamsam-1', name: 'Imported', me: 'a', people: [{ id: 'a', name: 'Root', birth: '1950-02-03', sex: 'M', avatar: 4, pic: '', parents: [], partners: [], sibs: [], village: 'Nellore', death: '2001-04-05', events: [{ kind: 'work', date: '1975-01-01', note: 'Joined the railways' }], stories: [{ title: 'T', text: 'Body', at: '2026-01-01' }], junk: 'dropped' }] }));
+await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), (await page.$('#uploadFamily')).uploadFile(importFile)]);
+out.import = imported && { title: imported.title, person: imported.body.people[0] };
+await wait(400);
 // ---- signed in with no trees: getting-started steps show ----
 hasTrees = false;
 await page.reload({ waitUntil: 'networkidle0' }); await wait(400);
