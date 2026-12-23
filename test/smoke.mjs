@@ -1,6 +1,8 @@
 // Smoke test: serve dist/ with the production CSP, mock Supabase, drive the real UI in headless Chrome.
 //   npm install --no-save puppeteer-core && npm run build && node test/smoke.mjs "$PWD/dist"
 // Set CHROME=/path/to/chrome if it is not at /usr/bin/google-chrome. SHOTS=dir saves screenshots.
+// TEST_LANG=te runs the same journey in Telugu and also scans every screen for untranslated text.
+// The run fails (exit code 1) if any check below does not hold.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +10,15 @@ import os from 'node:os';
 import puppeteer from 'puppeteer-core';
 const dist = path.resolve(process.argv[2] || 'dist');
 const shots = process.env.SHOTS;
+const LANG = process.env.TEST_LANG === 'te' ? 'te' : 'en';
+const te = (await import('../src/te.js')).default;
+// what the app should show for an English source text in the language under test
+const T = (text, ...values) => {
+  if (LANG === 'te' && !(text in te)) throw Error('No Telugu entry for: ' + text);
+  let out = LANG === 'te' ? te[text] : text;
+  values.forEach((v, i) => { out = out.replaceAll('{' + i + '}', () => v); });
+  return out;
+};
 const CSP = fs.readFileSync(path.join(dist, '_headers'), 'utf8').match(/Content-Security-Policy: (.*)/)[1];
 const types = { '.html': 'text/html; charset=UTF-8', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ttf': 'font/ttf' };
 const server = http.createServer((req, res) => {
@@ -78,13 +89,47 @@ const out = {};
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const txt = sel => page.$eval(sel, el => el.textContent.trim());
 const vis = sel => page.$eval(sel, el => !!(el.offsetWidth || el.offsetHeight));
-const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, name + '.png') }); };
+const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, LANG + '-' + name + '.png') }); };
+// dates as the browser formats them in the language under test
+const fmt = (iso, options) => page.evaluate((iso, options, locale) => new Date(iso + 'T00:00:00').toLocaleDateString(locale, options), iso, options, LANG === 'te' ? 'te' : 'en-GB');
+const fullDate = iso => fmt(iso, { day: 'numeric', month: 'short', year: 'numeric' });
+const dayMonth = iso => fmt(iso, { day: 'numeric', month: 'short' });
+// Telugu run: visible text that still contains English words. Relationship words are shown in both
+// languages on purpose, and names, emails and IDs are data, so those places are skipped.
+const leaks = {};
+const scan = async where => {
+  if (LANG !== 'te') return;
+  const found = await page.evaluate(() => {
+    const skip = '.person small, .person b, #trail, #relateOut, #dupesOut p, #dupesOut b, #quizOptions small, #quizQuestion, #quizFeedback, option, #who, #titleText, #stats, #moments, #timelineOut, #eventList, #storyList, #editors, #shareMsg, #langBtn, #list, #bar, #status, script, style';
+    const allowed = /Vamsam|JSON|\bID\b|\bMB\b|JPG|PNG|\bV\b|\bT\b/g;
+    const out = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walker.nextNode());) {
+      const el = n.parentElement;
+      if (el.closest(skip) || !el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })) continue;
+      const text = n.nodeValue.replace(allowed, '').trim();
+      if (/[A-Za-z]{2,}/.test(text)) out.push(text);
+    }
+    for (const el of document.querySelectorAll('[placeholder],[aria-label]'))
+      if (el.checkVisibility())
+        for (const a of ['placeholder', 'aria-label']) if (/[A-Za-z]{2,}/.test((el.getAttribute(a) || '').replace(allowed, ''))) out.push(a + '=' + el.getAttribute(a));
+    return out;
+  });
+  if (found.length) leaks[where] = found;
+};
 const more = async id => { if (!(await page.$eval('#moreMenu', d => d.open))) await page.click('#moreMenu summary'); await wait(100); await page.click(id); await wait(250); };
 const openMenu = async () => { if (!(await page.$eval('#accountMenu', d => d.open))) await page.click('#accountMenu summary'); await wait(100); };
 
 // ---- signed out: welcome page ----
 await page.goto('http://localhost:4173/', { waitUntil: 'networkidle0' });
 out.welcome = { login: await vis('#loginForm'), sampleButton: await vis('#sampleBtn'), gettingStarted: await vis('#intro'), steps: await page.$$eval('#intro h3', h => h.map(x => x.textContent)), appHidden: !(await vis('#account')) };
+if (LANG === 'te') {
+  out.langBefore = { html: await page.$eval('html', h => h.lang), button: await txt('#langBtn') };
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#langBtn')]);
+}
+out.lang = { html: await page.$eval('html', h => h.lang), button: await txt('#langBtn'), signIn: await txt('#loginForm button.primary'), hero: (await txt('h1')).replace(/\s+/g, '') };
+out.welcome.stepsShown = await page.$$eval('#intro h3', h => h.map(x => x.textContent));
+await scan('welcome');
 await shot('1-welcome');
 // ---- sample tree ----
 await page.click('#sampleBtn'); await wait(400);
@@ -93,11 +138,13 @@ await page.click('#tree .person'); await wait(200);
 out.sample.dialogReadOnly = await page.$eval('#personName', i => i.disabled) && !(await vis('#saveBtn'));
 out.sample.relationText = (await txt('#trail')).slice(0, 60);
 out.sample.lateCards = (await page.$$('#tree .person.late')).length;
+await scan('sample profile');
 out.sample.readOnlyExtras = { events: await page.$$eval('#eventList .entry', e => e.map(x => x.textContent)), story: await page.$$eval('#storyList .entry b', e => e.map(x => x.textContent)), addHidden: !(await vis('#eventAdd')) && !(await vis('#storyAdd')), removeButtons: (await page.$$('#eventList button, #storyList button')).length, passing: await page.$eval('#death', i => i.value) };
-await page.click('#cancel'); await shot('2-sample');
+await page.click('#cancel'); await page.click('#moreMenu summary'); await wait(100); await scan('sample tree with More menu'); await shot('2-sample'); await page.click('#moreMenu summary');
 // timeline
 await more('#timelineBtn');
 out.sample.timeline = await page.$$eval('#timelineOut > *', els => els.map(e => e.textContent));
+await scan('timeline');
 await page.click('#timeline form button');
 // kids' quiz: every answer marked correct must be the right term for the person asked about
 const expectedTerm = { 'Venkata Rao': 'తాతయ్య', Lakshmi: 'నానమ్మ', Ramesh: 'నాన్న', Sujatha: 'అమ్మ', Padma: 'మేనత్త', Divya: 'చెల్లి', Meera: 'భార్య', Anika: 'కూతురు' };
@@ -105,7 +152,8 @@ await more('#quizBtn');
 out.quiz = { rounds: [], allCorrectTermsMatch: true };
 for (let i = 0; i < 5; i++) {
   const question = await txt('#quizQuestion');
-  const name = Object.keys(expectedTerm).find(n => question.includes('call ' + n + '?'));
+  const name = Object.keys(expectedTerm).find(n => question === T('{0}, what do you call {1}?', 'Arjun', n));
+  if (i === 0) { await scan('quiz'); await shot('2b-quiz'); }
   const options = await page.$$eval('#quizOptions button em', e => e.map(x => x.textContent));
   const pick = i % 2 ? options.indexOf(expectedTerm[name]) : (options.indexOf(expectedTerm[name]) + 1) % 4; // alternate wrong, right
   await page.click('#quizOptions button:nth-child(' + (pick + 1) + ')'); await wait(100);
@@ -119,7 +167,7 @@ await page.click('#quiz form button');
 // print: all cards drawn, one landscape page
 await page.emulateMediaType('print');
 await page.evaluate(() => dispatchEvent(new Event('beforeprint')));
-out.print = { cardsDrawn: (await page.$$('#tree .person')).length, toolbarHidden: !(await vis('#tools')) };
+out.print = { cardsDrawn: (await page.$$('#tree .person')).length, toolbarHidden: !(await vis('#tools')), languageButtonHidden: !(await vis('#langBtn')) };
 const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
 out.print.pages = (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
 if (shots) fs.writeFileSync(path.join(shots, 'tree.pdf'), pdf);
@@ -145,7 +193,7 @@ await wait(600);
 out.app = { visible: await vis('#account'), title: await txt('#titleText'), stats: await txt('#stats'), cards: (await page.$$('#tree .person')).length, monogram: await txt('#monogram'), shareButton: await vis('#team'), menuClosed: !(await page.$eval('#accountMenu', d => d.open)), introHidden: !(await vis('#intro')) };
 await openMenu();
 out.menu = { who: await txt('#who'), items: await page.$$eval('#session button', b => b.filter(x => x.offsetWidth).map(x => x.textContent)), accountId: await page.$eval('#myID', i => i.value) };
-await shot('3-account-menu');
+await scan('app with account menu'); await shot('3-account-menu');
 await page.click('main'); await wait(100);
 out.menu.closesOnOutsideClick = !(await page.$eval('#accountMenu', d => d.open));
 // ---- list view, member dialog ----
@@ -154,6 +202,7 @@ out.listSearch = await page.$$eval('#list .person', els => els.map(e => e.queryS
 await page.click('#graph'); await wait(200);
 await page.click('#tree .person'); await wait(300);
 out.memberDialog = { open: await page.$eval('#modal', d => d.open), heading: await txt('#heading'), editable: !(await page.$eval('#personName', i => i.disabled)) };
+await scan('member profile'); await shot('3b-member');
 out.memberDialog.fields = [await page.$eval('#houseName', i => i.value), await page.$eval('#village', i => i.value)];
 await page.click('#cancel');
 // ---- birthdays line, search by village, relation finder ----
@@ -188,6 +237,7 @@ out.extras.badDateRefused = !row.body.people.find(p => p.id === 'p3').death && a
 await page.click('#cancel');
 // ---- duplicates ----
 await more('#dupesBtn');
+await scan('duplicates');
 out.dupes = await page.$$eval('#dupesOut .entry', e => e.map(x => x.querySelector('b').textContent + ' | ' + x.querySelector('p').textContent.replace('\n', ' / ')));
 await page.click('#dupesOut .entry button'); await wait(300);
 out.dupesOpensProfile = await page.$eval('#personName', i => i.value);
@@ -198,7 +248,8 @@ out.timeline = await page.$$eval('#timelineOut p', els => els.map(e => e.textCon
 await page.click('#timeline form button');
 // ---- sharing by email ----
 await page.click('#team'); await wait(400);
-out.share = { whatsapp: decodeURIComponent(await page.$eval('#waInvite', a => a.href)).slice(0, 62), open: await page.$eval('#access', d => d.open), emailField: await vis('#shareEmail'), idFieldHidden: !(await vis('#editorID')) };
+await scan('share dialog');
+out.share = { whatsapp: decodeURIComponent(await page.$eval('#waInvite', a => a.href)), open: await page.$eval('#access', d => d.open), emailField: await vis('#shareEmail'), idFieldHidden: !(await vis('#editorID')) };
 await page.type('#shareEmail', 'nobody@example.com'); await page.click('#grant'); await wait(400);
 out.share.noAccountMsg = await txt('#shareMsg');
 await page.$eval('#shareEmail', el => el.value = ''); await page.type('#shareEmail', 'aunt@example.com');
@@ -234,14 +285,91 @@ await wait(400);
 hasTrees = false;
 await page.reload({ waitUntil: 'networkidle0' }); await wait(400);
 out.noTrees = { title: await txt('#titleText'), gettingStarted: await vis('#intro'), createButton: await vis('#newTree') };
-await shot('5-no-trees');
+await scan('no trees'); await shot('5-no-trees');
 // ---- phone-sized welcome page ----
 await openMenu();
 await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#logout')]);
 await page.setViewport({ width: 390, height: 844 }); await page.reload({ waitUntil: 'networkidle0' });
-out.phone = { sampleButton: await vis('#sampleBtn'), login: await vis('#loginForm'), noSidewaysScroll: await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) };
+out.phone = { sampleButton: await vis('#sampleBtn'), login: await vis('#loginForm'), noSidewaysScroll: await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), languageButtonClearOfForm: await page.evaluate(() => { const a = document.querySelector('#langBtn').getBoundingClientRect(), b = document.querySelector('#loginForm').getBoundingClientRect(); return a.bottom <= b.top || a.top >= b.bottom; }) };
 await shot('6-phone-welcome');
+const lastYear = new Date().getFullYear() - 1;
+const D = { work: await fullDate('1960-06-01'), workDay: await dayMonth('1960-06-01'), born: await dayMonth('1938-04-12'), passed: await dayMonth('2015-08-21'), moved: await fullDate('1988-03-02'), movedDay: await dayMonth('1988-03-02'), jan1: await dayMonth('1990-01-01'), mother: await dayMonth('1962-' + thisMonth + '-15'), fatherPassed: await dayMonth(lastYear + '-' + thisMonth + '-09'), month: await page.evaluate(locale => new Date().toLocaleString(locale, { month: 'short' }), LANG === 'te' ? 'te' : 'en-GB') };
+if (LANG === 'te') {
+  // switching back restores English and the choice survives a reload
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#langBtn')]);
+  await page.reload({ waitUntil: 'networkidle0' });
+  out.langAfter = { html: await page.$eval('html', h => h.lang), button: await txt('#langBtn'), signIn: await txt('#loginForm button.primary') };
+}
 out.errors = errors;
 out.calls = [...new Set(calls)];
-console.log(JSON.stringify(out, null, 1));
 await browser.close(); server.close();
+
+// ---- checks ----
+const failures = [];
+const same = (name, actual, expected) => { if (JSON.stringify(actual) !== JSON.stringify(expected)) failures.push(name + '\n    got      ' + JSON.stringify(actual) + '\n    expected ' + JSON.stringify(expected)); };
+const yes = (name, value) => { if (value !== true) failures.push(name + ': ' + JSON.stringify(value)); };
+const allTrue = (name, object, keys) => keys.forEach(k => yes(name + '.' + k, object[k]));
+let checks = 0; const count = fn => (...a) => { checks++; return fn(...a); };
+const eq = count(same), ok = count(yes);
+
+allTrue('welcome', out.welcome, ['login', 'sampleButton', 'gettingStarted', 'appHidden']);
+eq('welcome steps', out.welcome.stepsShown, [T('Start with yourself'), T('Connect generations'), T('Share privately')]);
+eq('language', out.lang, { html: LANG, button: LANG === 'te' ? 'English' : 'తెలుగు', signIn: T('Sign in'), hero: [T('Your family,'), T('across'), T('generations.')].join('').replace(/\s+/g, '') });
+if (LANG === 'te') {
+  eq('language before switching', out.langBefore, { html: 'en', button: 'తెలుగు' });
+  eq('language after switching back', out.langAfter, { html: 'en', button: 'తెలుగు', signIn: 'Sign in' });
+  eq('untranslated text left on screen', leaks, {});
+}
+allTrue('sample', out.sample, ['banner', 'accountMenuHidden', 'addHidden', 'shareHidden', 'dialogReadOnly']);
+eq('sample title', out.sample.title, 'Sample family');
+eq('sample cards', out.sample.cards, 9);
+eq('sample late cards', out.sample.lateCards, 1);
+ok('sample relation', out.sample.relationText.startsWith('తాతయ్య · Paternal grandfather — Arjun › Father (Ramesh)'));
+eq('sample profile extras', out.sample.readOnlyExtras, { events: [T('Work') + ' · ' + D.work + 'Began teaching at the village school'], story: ['The mango orchard'], addHidden: true, removeButtons: 0, passing: '2015-08-21' });
+eq('sample timeline size', out.sample.timeline.length, 24);
+eq('sample timeline start', out.sample.timeline.slice(0, 2), ['1938', D.born + ' ' + T('{0} was born', 'Venkata Rao')]);
+eq('sample timeline event', out.sample.timeline[5], D.workDay + ' Venkata Rao: ' + T('Work') + ' · Began teaching at the village school');
+eq('sample timeline passing', out.sample.timeline[21], D.passed + ' ' + T('{0} passed away', 'Venkata Rao'));
+ok('quiz terms', out.quiz.allCorrectTermsMatch);
+eq('quiz rounds', out.quiz.rounds.map(r => r.slice(r.indexOf('('))), ['(picked wrong)', '(picked right)', '(picked wrong)', '(picked right)', '(picked wrong)']);
+eq('quiz score', out.quiz.final, T('You got {0} out of {1}!', '2', '5'));
+eq('print', out.print, { cardsDrawn: 9, toolbarHidden: true, languageButtonHidden: true, pages: 1 });
+eq('wrong password', out.wrongPasswordMsg, T('That email and password don’t match an account. Check them, or choose Create account if you are new.'));
+eq('account exists (error)', out.existsErrorMsg, T('An account with this email already exists. Choose Sign in instead.'));
+eq('account exists (silent)', out.obfuscatedMsg, T('An account with this email already exists. Choose Sign in instead.'));
+eq('app', out.app, { visible: true, title: 'TEST TREE', stats: T('{0} members', '5') + '　•　' + T('{0} generations', '2') + '　•　' + T('Viewing from {0}', 'Test Me'), cards: 5, monogram: 'T', shareButton: true, menuClosed: true, introHidden: true });
+eq('account menu', out.menu, { who: 'test@example.com', items: ['Refresh trees', 'Download family file', 'Import family file', 'Copy my ID', 'Sign out'].map(x => T(x)), accountId: uid, closesOnOutsideClick: true });
+eq('list search', out.listSearch, ['Test Sister', 'test  sister']);
+eq('member dialog', out.memberDialog, { open: true, heading: T('Member profile'), editable: true, fields: ['', ''] });
+eq('birthdays', out.moments, T('Birthdays this month: {0}', 'Test Mother (15 ' + D.month + ')'));
+eq('village search', out.villageSearch, ['Test Mother']);
+eq('relation finder', out.relate, [T('{0} is {1}’s', 'Test Father', 'Test Sister') + ' నాన్న · Father', T('{0} is {1}’s', 'Test Sister', 'Test Father') + ' కూతురు · Daughter', 'Test Sister › Father (Test Father)']);
+eq('village saved', out.savedVillage, 'Vijayawada');
+eq('date of passing saved', out.extras.death, (new Date().getFullYear() - 1) + '-' + thisMonth + '-09');
+eq('event saved', out.extras.events, [{ kind: 'moved', date: '1988-03-02', note: 'Moved to Hyderabad' }]);
+eq('story saved without pressing Add', out.extras.story, ['First scooter: He saved for two years to buy it.']);
+eq('late card', out.extras.lateCard, 1);
+eq('remembering line', out.extras.moments, T('Birthdays this month: {0}', 'Test Mother (15 ' + D.month + ')') + '\n' + T('Remembering this month: {0}', 'Test Father (9 ' + D.month + ')'));
+eq('extras reopened', out.extras.reopened, { events: [T('Moved') + ' · ' + D.moved], stories: ['First scooter'] });
+ok('story removed', out.extras.storyRemoved);
+ok('bad date refused', out.extras.badDateRefused);
+eq('duplicates', out.dupes, [T('{0} appears twice', 'Test Sister') + ' | Younger sister' + T(', born {0}', '1995') + ' / Sister']);
+eq('duplicate opens profile', out.dupesOpensProfile, 'Test Sister');
+eq('timeline', out.timeline, [D.mother + ' ' + T('{0} was born', 'Test Mother'), D.movedDay + ' Test Father: ' + T('Moved') + ' · Moved to Hyderabad', D.jan1 + ' ' + T('{0} was born', 'Test Me'), D.jan1 + ' ' + T('{0} was born', 'Test Sister'), D.fatherPassed + ' ' + T('{0} passed away', 'Test Father')]);
+eq('whatsapp invite', out.share.whatsapp, 'https://wa.me/?text=' + T('Join our family tree “{0}” on Vamsam: {1}', 'TEST TREE', 'http://localhost:4173/') + '\n' + T('Create an account with your email, then tell me which email you used so I can share the tree with you.'));
+allTrue('share', out.share, ['open', 'emailField', 'idFieldHidden']);
+eq('share: no account', out.share.noAccountMsg, T('No account uses {0} yet. Ask them to create an account on this site with that email, then save again.', 'nobody@example.com'));
+eq('share: saved', out.share.okMsg, T('{0} can now view and edit this tree. It appears for them after they sign in or choose Refresh trees.', 'aunt@example.com'));
+eq('share: list', out.share.list, [T('Remove editor · {0}', 'aunt@example.com')]);
+eq('share: removed', out.share.listAfterRemove, []);
+eq('signed out', out.afterSignOut, { welcome: true, appHidden: true });
+eq('share by account ID', out.shareFallback, { idField: true, emailHidden: true, msg: T('Access saved.'), list: [T('Remove viewer · {0}', relative)] });
+eq('import', out.import, { title: 'Imported', person: { id: 'a', name: 'Root', birth: '1950-02-03', sex: 'M', avatar: 4, pic: '', parents: [], partners: [], sibs: [], village: 'Nellore', death: '2001-04-05', events: [{ kind: 'work', date: '1975-01-01', note: 'Joined the railways' }], stories: [{ title: 'T', text: 'Body', at: '2026-01-01' }] } });
+eq('no trees', out.noTrees, { title: T('Your family trees'), gettingStarted: true, createButton: true });
+eq('phone', out.phone, { sampleButton: true, login: true, noSidewaysScroll: true, languageButtonClearOfForm: true });
+eq('browser errors', out.errors, []);
+eq('requests made', [...out.calls].sort(), ['GET /rest/v1/family_trees', 'PATCH /rest/v1/family_trees', 'POST /auth/v1/logout', 'POST /auth/v1/signup', 'POST /auth/v1/token', 'POST /rest/v1/family_trees', 'POST /rest/v1/rpc/tree_access_list', 'POST /rest/v1/rpc/tree_share_by_email']);
+
+if (process.env.VERBOSE) console.log(JSON.stringify(out, null, 1));
+if (failures.length) { console.log(LANG + ': ' + failures.length + ' of ' + checks + ' checks FAILED\n  ' + failures.join('\n  ')); process.exit(1); }
+console.log(LANG + ': all ' + checks + ' checks passed');

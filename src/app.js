@@ -11,6 +11,9 @@
  * Kinship terms and tree-editing helpers live in public/model.js (plain script, loaded before this module).
  */
 import { createClient } from '@supabase/supabase-js';
+import { tr, translatePage, setLanguage, lang, dateLocale } from './i18n.js';
+
+translatePage();
 
 // ---- Element references ----
 var noticeEl = document.getElementById(`notice`);
@@ -108,7 +111,7 @@ var byId = (e) => document.getElementById(e),
   { url: supabaseUrl, key: supabaseKey } = window.VAMSAM_CONFIG;
 if (!supabaseUrl || !supabaseKey.startsWith(`sb_publishable_`))
   throw (
-    (noticeEl.textContent = `Cloud setup is pending. Your browser trees are unchanged.`),
+    (noticeEl.textContent = tr(`Cloud setup is pending. Your browser trees are unchanged.`)),
     Error(`Missing Supabase public configuration`)
   );
 var supabase = createClient(supabaseUrl, supabaseKey),
@@ -126,7 +129,7 @@ async function showPhoto(e, t) {
       let r = URL.createObjectURL(n);
       ((e.onload = e.onerror = () => URL.revokeObjectURL(r)), (e.src = r));
     } catch {
-      e.alt = `Photo unavailable`;
+      e.alt = tr(`Photo unavailable`);
     }
 }
 var treesTable = () => supabase.from(`family_trees`),
@@ -135,11 +138,11 @@ var treesTable = () => supabase.from(`family_trees`),
   loadingTree = !1,
   unwrap = async (e) => {
     let { data: t, error: n } = await e;
-    if (n) throw Error(n.message || `Request failed. Please sign in again.`);
+    if (n) throw Error(n.message || tr(`Request failed. Please sign in again.`));
     return t;
   },
   showError = (e) => {
-    byId(`notice`).textContent = e.message || `Please try again.`;
+    byId(`notice`).textContent = e.message || tr(`Please try again.`);
   },
   shareBtn = byId(`team`),
   accountEl = byId(`account`),
@@ -148,17 +151,22 @@ var treesTable = () => supabase.from(`family_trees`),
 // Supabase's raw error text, reworded for relatives who are not technical.
 function friendlyAuthError(message, creating) {
   if (/invalid login credentials/i.test(message))
-    return `That email and password don’t match an account. Check them, or choose Create account if you are new.`;
+    return tr(
+      `That email and password don’t match an account. Check them, or choose Create account if you are new.`,
+    );
   if (/already registered/i.test(message))
-    return `An account with this email already exists. Choose Sign in instead.`;
+    return tr(`An account with this email already exists. Choose Sign in instead.`);
   if (/not confirmed/i.test(message))
-    return `This account’s email has not been confirmed yet. Ask the tree owner for help.`;
+    return tr(`This account’s email has not been confirmed yet. Ask the tree owner for help.`);
   if (/rate limit|security purposes|too many/i.test(message))
-    return `Too many attempts. Wait a minute and try again.`;
-  if (/failed to fetch|network/i.test(message)) return `No connection. Check your internet and try again.`;
+    return tr(`Too many attempts. Wait a minute and try again.`);
+  if (/failed to fetch|network/i.test(message))
+    return tr(`No connection. Check your internet and try again.`);
   return (
     message ||
-    (creating ? `Could not create the account. Please try again.` : `Could not sign in. Please try again.`)
+    (creating
+      ? tr(`Could not create the account. Please try again.`)
+      : tr(`Could not sign in. Please try again.`))
   );
 }
 loginForm.onsubmit = async (event) => {
@@ -168,7 +176,7 @@ loginForm.onsubmit = async (event) => {
   // Enter key or older browsers give no submitter: treat that as Sign in.
   const creating = event.submitter?.id === `register`;
   const credentials = { email: byId(`mail`).value.trim(), password: byId(`pw`).value };
-  message.textContent = `Please wait…`;
+  message.textContent = tr(`Please wait…`);
   for (const button of buttons) button.disabled = true; // no double submits
   try {
     const result = await unwrap(
@@ -185,8 +193,8 @@ loginForm.onsubmit = async (event) => {
       // an existing account comes back as a user with no identities and no email is sent.
       message.textContent =
         result?.user?.identities?.length === 0
-          ? `An account with this email already exists. Choose Sign in instead.`
-          : `Account created. Check your email for a confirmation link, then sign in.`;
+          ? tr(`An account with this email already exists. Choose Sign in instead.`)
+          : tr(`Account created. Check your email for a confirmation link, then sign in.`);
       return;
     }
     location.reload();
@@ -284,8 +292,8 @@ function refreshToolbar() {
     (viewportEl.hidden = zoomBar.hidden = !currentTree),
     (listEl.hidden = !0),
     currentTree ||
-      ((statsEl.textContent = `Create your first tree or refresh after someone shares one with you.`),
-      (titleEl.textContent = `Your family trees`)));
+      ((statsEl.textContent = tr(`Create your first tree or refresh after someone shares one with you.`)),
+      (titleEl.textContent = tr(`Your family trees`))));
 }
 async function loadSelectedTree() {
   if (!loadingTree && treeSelect.value) {
@@ -318,7 +326,7 @@ async function updateTreeRow(e) {
     .eq(`revision`, treeRow.revision)
     .select(`revision,owner_id,editors,viewers,id`);
   if (n) throw Error(n.message);
-  if (!t?.length) throw Error(`Access changed or another edit was saved. Refresh before trying again.`);
+  if (!t?.length) throw Error(tr(`Access changed or another edit was saved. Refresh before trying again.`));
   treeRow = t[0];
 }
 async function saveTree(e) {
@@ -336,13 +344,15 @@ async function saveTree(e) {
     try {
       await unwrap(portraits.upload(i, n, { contentType: `image/jpeg`, cacheControl: `0`, upsert: !1 }));
     } catch (e) {
-      throw Error(r ? `Tree copied without photos. Refresh and add photos again. ` + e.message : e.message);
+      throw Error(
+        r ? tr(`Tree copied without photos. Refresh and add photos again.`) + ` ` + e.message : e.message,
+      );
     }
     t.pic = i;
   }
   let i = { title: e.name, body: { me: e.me, people: e.people } };
   if (new Blob([JSON.stringify(i.body)]).size > 375e4)
-    throw Error(`This tree is near its storage limit. Remove a photo or start a separate tree.`);
+    throw Error(tr(`This tree is near its storage limit. Remove a photo or start a separate tree.`));
   r
     ? (treeRow = await unwrap(
         treesTable()
@@ -366,7 +376,7 @@ async function saveTree(e) {
     try {
       await unwrap(portraits.remove(o));
     } catch {
-      noticeEl.textContent = `Profile saved. Old photo cleanup needs a retry.`;
+      noticeEl.textContent = tr(`Profile saved. Old photo cleanup needs a retry.`);
     }
   ((shareBtn.hidden = treeRow.owner_id !== userId),
     (addMemberBtn.disabled = listViewBtn.disabled = treeViewBtn.disabled = searchInput.disabled = !1));
@@ -379,7 +389,7 @@ async function saveTree(e) {
   (byId(`copyID`).onclick = async () => {
     try {
       (await navigator.clipboard.writeText(userId),
-        (byId(`notice`).textContent = `Your account ID was copied.`));
+        (byId(`notice`).textContent = tr(`Your account ID was copied.`)));
     } catch {
       byId(`myID`).select();
     }
@@ -391,20 +401,20 @@ async function saveTree(e) {
     if (t) {
       e.target.value = ``;
       try {
-        if (t.size > 5e7) throw Error(`The import limit is 50 MB.`);
+        if (t.size > 5e7) throw Error(tr(`The import limit is 50 MB.`));
         let e = parseFamilyFile(JSON.parse(await t.text()));
         if (
           !confirm(
-            `Create a new private copy of ` +
-              e.name +
-              ` including ` +
-              e.people.length +
-              ` profiles, dates and photos?`,
+            tr(
+              `Create a new private copy of {0} including {1} profiles, dates and photos?`,
+              e.name,
+              e.people.length,
+            ),
           )
         )
           return;
         ((accountEl.inert = !0),
-          (noticeEl.textContent = `Importing your family. Keep this page open.`),
+          (noticeEl.textContent = tr(`Importing your family. Keep this page open.`)),
           await saveTree(e),
           (localStorage.cloudTree = e.id),
           location.reload());
@@ -421,7 +431,7 @@ function parseFamilyFile(e) {
     e.name.length > 65 ||
     !Array.isArray(e.people)
   )
-    throw Error(`Select a Vamsam family JSON file.`);
+    throw Error(tr(`Select a Vamsam family JSON file.`));
   let t = {
     id: crypto.randomUUID(),
     name: e.name,
@@ -470,9 +480,9 @@ function parseFamilyFile(e) {
     showWelcome();
     return;
   }
-  if (!(userId = t.id)) throw Error(`Please sign in again.`);
+  if (!(userId = t.id)) throw Error(tr(`Please sign in again.`));
   byId(`myID`).value = userId;
-  byId(`who`).textContent = t.email || `Your account`;
+  byId(`who`).textContent = t.email || tr(`Your account`);
   byId(`monogram`).textContent = (t.email || `?`)[0].toUpperCase();
   accountEl.hidden = !1;
   refreshToolbar();
@@ -533,14 +543,14 @@ function renderTree() {
   ((canvasWidth = Math.max(520, ...i.map((t) => e.get(t).length * 260))),
     (canvasHeight = i.length * 181 - 61),
     (statsEl.textContent =
-      currentTree.people.length +
-      (currentTree.people.length === 1 ? ` member` : ` members`) +
+      (currentTree.people.length === 1
+        ? tr(`{0} member`, currentTree.people.length)
+        : tr(`{0} members`, currentTree.people.length)) +
       `　•　` +
-      i.length +
-      (i.length === 1 ? ` generation` : ` generations`) +
-      `　•　Viewing from ` +
-      family.nodes.get(focusId).name),
-    (fitBtn.textContent = currentTree.people.length > 400 ? `Center` : `Fit`),
+      (i.length === 1 ? tr(`{0} generation`, i.length) : tr(`{0} generations`, i.length)) +
+      `　•　` +
+      tr(`Viewing from {0}`, family.nodes.get(focusId).name)),
+    (fitBtn.textContent = currentTree.people.length > 400 ? tr(`Center`) : tr(`Fit`)),
     (cardSlots = []),
     i.forEach((n, r) => {
       let i = e.get(n),
@@ -613,8 +623,8 @@ function renderTree() {
     r.join(``) +
     `</svg>`),
     (byId(`status`).textContent = currentTree.people.some((e) => e.sibs.length)
-      ? `Dashed green lines connect siblings. Select a card for the exact relationship path.`
-      : `Select a card to see connections, edit a photo or add a relative.`),
+      ? tr(`Dashed green lines connect siblings. Select a card for the exact relationship path.`)
+      : tr(`Select a card to see connections, edit a photo or add a relative.`)),
     listMode ? renderList() : setZoom(zoom));
 }
 function setZoom(e) {
@@ -709,7 +719,7 @@ function renderPhotoPreview() {
         n.close(),
         t === photoJob && ((photoValue = i.toDataURL(`image/jpeg`, 0.85)), renderPhotoPreview()));
     } catch {
-      alert(`Unable to open this image. Try a JPG or PNG photo.`);
+      alert(tr(`Unable to open this image. Try a JPG or PNG photo.`));
     } finally {
       t === photoJob && (saveBtn.disabled = !1);
     }
@@ -718,7 +728,7 @@ function offerCoParentLinks(e, t) {
   let n = currentTree.people.filter((n) => n.parents.length === 1 && n.parents[0] === e.id && n.id !== t);
   if (!n.length) return;
   let r = document.createElement(`small`);
-  ((r.textContent = `Also a parent of these children of ` + e.name + `?`), coParentOptions.append(r));
+  ((r.textContent = tr(`Also a parent of these children of {0}?`, e.name)), coParentOptions.append(r));
   for (let e of n) {
     let t = document.createElement(`label`),
       n = document.createElement(`input`);
@@ -745,8 +755,8 @@ function refreshRelativeOptions() {
           .map(([e]) => e);
   ((otherLinkLabel.hidden = ![`P`, `C`].includes(kindSelect.value) || !n.length),
     (siblingShareLabel.hidden = !t || !family.edges.get(e.id).some(([e, t]) => t === `S`)),
-    (otherLinkText.textContent = t ? `Also married to` : `Second parent`),
-    otherLinkSelect.replaceChildren(new Option(`No additional link`, ``)));
+    (otherLinkText.textContent = t ? tr(`Also married to`) : tr(`Second parent`)),
+    otherLinkSelect.replaceChildren(new Option(tr(`No additional link`), ``)));
   for (let e of n) otherLinkSelect.add(new Option(family.nodes.get(e).name, e));
 }
 relativeOfSelect.onchange = kindSelect.onchange = refreshRelativeOptions;
@@ -754,13 +764,13 @@ function openMemberDialog(e, t) {
   ((dialogMode = e), (dialogPerson = t), photoJob++, memberForm.reset(), (saveBtn.disabled = !1));
   let n = e === `edit`,
     r = e === `add`;
-  ((dialogHeading.textContent = n ? `Member profile` : r ? `Add a relative` : `Create your tree`),
+  ((dialogHeading.textContent = n ? tr(`Member profile`) : r ? tr(`Add a relative`) : tr(`Create your tree`)),
     (treeNameLabel.hidden = e !== `new`),
     (treeNameInput.required = e === `new`),
     (relativeOfLabel.hidden = kindLabel.hidden = !r),
     (otherLinkLabel.hidden = siblingShareLabel.hidden = !0),
     (viewFromHereBtn.hidden = addRelativeBtn.hidden = relationTrail.hidden = !n),
-    (saveBtn.textContent = e === `new` ? `Create tree` : `Save`),
+    (saveBtn.textContent = e === `new` ? tr(`Create tree`) : tr(`Save`)),
     relationTrail.replaceChildren(),
     coParentOptions.replaceChildren(),
     (deleteMemberBtn.hidden =
@@ -829,7 +839,7 @@ function openMemberDialog(e, t) {
   }),
   (cancelBtn.onclick = () => memberDialog.close()),
   (deleteMemberBtn.onclick = async () => {
-    if (!confirm(`Remove ` + dialogPerson.name + ` from this tree?`)) return;
+    if (!confirm(tr(`Remove {0} from this tree?`, dialogPerson.name))) return;
     let e = structuredClone(currentTree);
     e.people = e.people.filter((e) => e.id !== dialogPerson.id);
     for (let t of e.people)
@@ -847,7 +857,7 @@ function openMemberDialog(e, t) {
   (memberForm.onsubmit = async (e) => {
     e.preventDefault();
     let t = nameInput.value.trim();
-    if (!t || (dialogMode === `new` && !treeNameInput.value.trim())) return alert(`Please enter a name.`);
+    if (!t || (dialogMode === `new` && !treeNameInput.value.trim())) return alert(tr(`Please enter a name.`));
     saveBtn.disabled = !0;
     try {
       let e = structuredClone(currentTree),
@@ -886,7 +896,7 @@ function openMemberDialog(e, t) {
         for (let e of t.parents) {
           let n = r.get(e);
           if (n.birth && t.birth && n.birth >= t.birth)
-            throw Error(n.name + ` must be born before ` + t.name + `.`);
+            throw Error(tr(`{0} must be born before {1}.`, n.name, t.name));
         }
       if (
         (await saveTree(e),
@@ -919,7 +929,9 @@ function openMemberDialog(e, t) {
     if (
       !currentTree ||
       !confirm(
-        `Download all names, dates and photos? Anyone with this file can read them. Keep the downloaded copy private. Copies cannot be revoked.`,
+        tr(
+          `Download all names, dates and photos? Anyone with this file can read them. Keep the downloaded copy private. Copies cannot be revoked.`,
+        ),
       )
     )
       return;
@@ -929,7 +941,7 @@ function openMemberDialog(e, t) {
     try {
       for (let n of e.people)
         if (isTreePortraitPath(e, n.pic)) {
-          t.textContent = `Loading photos…`;
+          t.textContent = tr(`Loading photos…`);
           let e = await unwrap(portraits.download(n.pic));
           n.pic = await new Promise((t, n) => {
             let r = new FileReader();
@@ -939,7 +951,7 @@ function openMemberDialog(e, t) {
       let n = new Blob([JSON.stringify({ format: `vamsam-1`, people: e.people, name: e.name, me: e.me })], {
         type: `application/json`,
       });
-      if (n.size > 5e7) throw Error(`This family exceeds the 50 MB file limit. Please use Share tree.`);
+      if (n.size > 5e7) throw Error(tr(`This family exceeds the 50 MB file limit. Please use Share tree.`));
       let r = document.createElement(`a`);
       ((r.href = URL.createObjectURL(n)),
         (r.download = `Vamsam-family.json`),
@@ -947,11 +959,13 @@ function openMemberDialog(e, t) {
         r.click(),
         r.remove(),
         setTimeout(() => URL.revokeObjectURL(r.href), 6e4),
-        (noticeEl.textContent = `Store this file privately. It contains photos and dates. Use Import family file to restore a copy.`));
+        (noticeEl.textContent = tr(
+          `Store this file privately. It contains photos and dates. Use Import family file to restore a copy.`,
+        )));
     } catch (e) {
       showError(e);
     } finally {
-      ((t.textContent = `Download family file`), (t.disabled = !1));
+      ((t.textContent = tr(`Download family file`)), (t.disabled = !1));
     }
   }));
 
@@ -1054,13 +1068,18 @@ async function openShareDialog(keepMessage) {
   byId(`emailLabel`).hidden = !emailSharing;
   byId(`idLabel`).hidden = emailSharing;
   byId(`accessHelp`).textContent = emailSharing
-    ? `Use the email your relative signs in with. Viewers see all profiles and photos. Editors can also add, edit and delete people. Only you can change access.`
-    : `Ask your relative to create an account and send you their account ID (My account, then Copy my ID). Viewers see all profiles and photos. Editors can also add, edit and delete people.`;
+    ? tr(
+        `Use the email your relative signs in with. Viewers see all profiles and photos. Editors can also add, edit and delete people. Only you can change access.`,
+      )
+    : tr(
+        `Ask your relative to create an account and send you their account ID (My account, then Copy my ID). Viewers see all profiles and photos. Editors can also add, edit and delete people.`,
+      );
   list.replaceChildren();
   for (const id of [...treeRow.editors, ...(treeRow.viewers || [])]) {
     const button = document.createElement(`button`);
-    const role = treeRow.editors.includes(id) ? `editor` : `viewer`;
-    button.textContent = `Remove ` + role + ` · ` + (emails.get(id) || id);
+    button.textContent = treeRow.editors.includes(id)
+      ? tr(`Remove editor · {0}`, emails.get(id) || id)
+      : tr(`Remove viewer · {0}`, emails.get(id) || id);
     button.style.overflowWrap = `anywhere`;
     button.onclick = async () => {
       try {
@@ -1078,8 +1097,11 @@ async function openShareDialog(keepMessage) {
   byId(`waInvite`).href =
     `https://wa.me/?text=` +
     encodeURIComponent(
-      `Join our family tree “${currentTree.name}” on Vamsam: ${location.origin + location.pathname}\n` +
-        `Create an account with your email, then tell me which email you used so I can share the tree with you.`,
+      tr(`Join our family tree “{0}” on Vamsam: {1}`, currentTree.name, location.origin + location.pathname) +
+        `\n` +
+        tr(
+          `Create an account with your email, then tell me which email you used so I can share the tree with you.`,
+        ),
     );
   if (!dialog.open) dialog.showModal();
 }
@@ -1093,7 +1115,7 @@ async function grantAccess() {
     if (emailSharing) {
       const email = byId(`shareEmail`).value.trim();
       if (!/^\S+@\S+\.\S+$/.test(email)) {
-        message.textContent = `Enter your relative’s email address.`;
+        message.textContent = tr(`Enter your relative’s email address.`);
         return;
       }
       const { data, error } = await supabase.rpc(`tree_share_by_email`, {
@@ -1105,15 +1127,18 @@ async function grantAccess() {
       if (error) {
         emailSharing = !1;
         await openShareDialog();
-        message.textContent = `Sharing by email is not set up yet. Use their account ID instead.`;
+        message.textContent = tr(`Sharing by email is not set up yet. Use their account ID instead.`);
         return;
       }
       if (data === `no_account`) {
-        message.textContent = `No account uses ${email} yet. Ask them to create an account on this site with that email, then save again.`;
+        message.textContent = tr(
+          `No account uses {0} yet. Ask them to create an account on this site with that email, then save again.`,
+          email,
+        );
         return;
       }
       if (data === `self`) {
-        message.textContent = `That is your own email.`;
+        message.textContent = tr(`That is your own email.`);
         return;
       }
       // the database changed who has access: read the new list and revision
@@ -1123,12 +1148,21 @@ async function grantAccess() {
       treeRow = { ...treeRow, ...fresh };
       byId(`shareEmail`).value = ``;
       await openShareDialog(!0);
-      message.textContent = `${email} can now ${permission === `editors` ? `view and edit` : `view`} this tree. It appears for them after they sign in or choose Refresh trees.`;
+      message.textContent =
+        permission === `editors`
+          ? tr(
+              `{0} can now view and edit this tree. It appears for them after they sign in or choose Refresh trees.`,
+              email,
+            )
+          : tr(
+              `{0} can now view this tree. It appears for them after they sign in or choose Refresh trees.`,
+              email,
+            );
       return;
     }
     const id = byId(`editorID`).value.trim();
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) || id === userId) {
-      message.textContent = `Enter another account’s unique ID.`;
+      message.textContent = tr(`Enter another account’s unique ID.`);
       return;
     }
     const next = {
@@ -1139,7 +1173,7 @@ async function grantAccess() {
     await updateTreeRow(next);
     byId(`editorID`).value = ``;
     await openShareDialog(!0);
-    message.textContent = `Access saved.`;
+    message.textContent = tr(`Access saved.`);
   } catch (error) {
     message.textContent = error.message;
   } finally {
@@ -1152,13 +1186,15 @@ function renderMoments() {
   const line = byId(`moments`),
     now = new Date(),
     month = now.getMonth() + 1,
-    monthName = now.toLocaleString(`en`, { month: `short` });
+    monthName = now.toLocaleString(dateLocale, { month: `short` });
   const thisMonth = (field, people) =>
     people
       .filter((person) => person[field] && +person[field].slice(5, 7) === month)
       .map((person) => ({ name: person.name, day: +person[field].slice(8, 10) }))
       .sort((a, b) => a.day - b.day)
-      .map(({ name, day }) => `${name} (${day} ${monthName}${day === now.getDate() ? `, today` : ``})`)
+      .map(
+        ({ name, day }) => `${name} (${day} ${monthName}${day === now.getDate() ? `, ` + tr(`today`) : ``})`,
+      )
       .join(` · `);
   const birthdays = thisMonth(
       `birth`,
@@ -1166,8 +1202,8 @@ function renderMoments() {
     ),
     remembering = thisMonth(`death`, currentTree.people);
   line.textContent = [
-    birthdays && `Birthdays this month: ` + birthdays,
-    remembering && `Remembering this month: ` + remembering,
+    birthdays && tr(`Birthdays this month: {0}`, birthdays),
+    remembering && tr(`Remembering this month: {0}`, remembering),
   ]
     .filter(Boolean)
     .join(`\n`);
@@ -1184,7 +1220,7 @@ function showRelation() {
     b = currentTree.people.find((person) => person.id === relateB.value);
   out.replaceChildren();
   if (!a || !b || a === b) {
-    out.textContent = `Choose two different people.`;
+    out.textContent = tr(`Choose two different people.`);
     return;
   }
   const sentence = (who, whose, [telugu, english]) => {
@@ -1192,7 +1228,7 @@ function showRelation() {
       term = document.createElement(`em`);
     term.lang = `te`;
     term.textContent = telugu;
-    p.append(`${who.name} is ${whose.name}’s `, term, ` · ${english}`);
+    p.append(tr(`{0} is {1}’s`, who.name, whose.name) + ` `, term, ` · ${english}`);
     return p;
   };
   const fromA = model(currentTree, a.id),
@@ -1230,7 +1266,7 @@ let draftEvents = [],
   draftStories = [],
   extrasReadOnly = !1;
 const formatDate = (iso) =>
-  new Date(iso + `T00:00:00`).toLocaleDateString(`en-GB`, {
+  new Date(iso + `T00:00:00`).toLocaleDateString(dateLocale, {
     day: `numeric`,
     month: `short`,
     year: `numeric`,
@@ -1256,7 +1292,7 @@ function renderEntries() {
     if (!extrasReadOnly) {
       const button = document.createElement(`button`);
       button.type = `button`;
-      button.textContent = `Remove`;
+      button.textContent = tr(`Remove`);
       button.onclick = remove;
       box.append(button);
     }
@@ -1278,29 +1314,29 @@ function renderEntries() {
       .sort((a, b) => (a.date || `9999`).localeCompare(b.date || `9999`))
       .map((event) =>
         entry(
-          EVENT_LABELS[event.kind] + (event.date ? ` · ` + formatDate(event.date) : ``),
+          tr(EVENT_LABELS[event.kind]) + (event.date ? ` · ` + formatDate(event.date) : ``),
           event.note,
           drop(draftEvents, event),
         ),
       ),
   );
   byId(`storyList`).replaceChildren(
-    ...draftStories.map((story) => entry(story.title || `Story`, story.text, drop(draftStories, story))),
+    ...draftStories.map((story) => entry(story.title || tr(`Story`), story.text, drop(draftStories, story))),
   );
 }
 function addEvent() {
   const note = byId(`eventNote`).value.trim(),
     date = byId(`eventDate`).value;
-  if (!note && !date) return alert(`Add a date or some details for the event.`);
-  if (draftEvents.length >= 40) return alert(`This profile has the most life events it can hold.`);
+  if (!note && !date) return alert(tr(`Add a date or some details for the event.`));
+  if (draftEvents.length >= 40) return alert(tr(`This profile has the most life events it can hold.`));
   draftEvents.push({ kind: byId(`eventKind`).value, date, note });
   byId(`eventNote`).value = byId(`eventDate`).value = ``;
   renderEntries();
 }
 function addStory() {
   const text = byId(`storyText`).value.trim();
-  if (!text) return alert(`Write the story first.`);
-  if (draftStories.length >= 30) return alert(`This profile has the most stories it can hold.`);
+  if (!text) return alert(tr(`Write the story first.`));
+  if (draftStories.length >= 30) return alert(tr(`This profile has the most stories it can hold.`));
   draftStories.push({
     title: byId(`storyTitle`).value.trim(),
     text,
@@ -1322,7 +1358,7 @@ function collectProfileExtras(person) {
   }
   const death = deathInput.value;
   if (death && person.birth && death < person.birth)
-    throw Error(`The date of passing is before the birth date.`);
+    throw Error(tr(`The date of passing is before the birth date.`));
   death ? (person.death = death) : delete person.death;
   if (dialogMode === `edit`) {
     draftEvents.length ? (person.events = draftEvents) : delete person.events;
@@ -1334,14 +1370,14 @@ function collectProfileExtras(person) {
 function familyTimeline() {
   const items = [];
   for (const person of currentTree.people) {
-    if (person.birth) items.push({ date: person.birth, text: `${person.name} was born` });
+    if (person.birth) items.push({ date: person.birth, text: tr(`{0} was born`, person.name) });
     for (const event of person.events || [])
       if (event.date)
         items.push({
           date: event.date,
-          text: `${person.name}: ${EVENT_LABELS[event.kind]}${event.note ? ` · ` + event.note : ``}`,
+          text: `${person.name}: ${tr(EVENT_LABELS[event.kind])}${event.note ? ` · ` + event.note : ``}`,
         });
-    if (person.death) items.push({ date: person.death, text: `${person.name} passed away` });
+    if (person.death) items.push({ date: person.death, text: tr(`{0} passed away`, person.name) });
   }
   return items.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -1349,7 +1385,7 @@ byId(`timelineBtn`).onclick = () => {
   const out = byId(`timelineOut`),
     items = familyTimeline();
   out.replaceChildren();
-  if (!items.length) out.textContent = `Add birth dates or life events to see the family timeline.`;
+  if (!items.length) out.textContent = tr(`Add birth dates or life events to see the family timeline.`);
   let year = ``;
   for (const item of items) {
     if (item.date.slice(0, 4) !== year) {
@@ -1361,7 +1397,7 @@ byId(`timelineBtn`).onclick = () => {
     const row = document.createElement(`p`),
       when = document.createElement(`time`);
     when.dateTime = item.date;
-    when.textContent = new Date(item.date + `T00:00:00`).toLocaleDateString(`en-GB`, {
+    when.textContent = new Date(item.date + `T00:00:00`).toLocaleDateString(dateLocale, {
       day: `numeric`,
       month: `short`,
     });
@@ -1435,20 +1471,25 @@ function showQuizQuestion() {
   next.hidden = !0;
   if (!quiz.questions.length) {
     progress.textContent = ``;
-    question.textContent = `Add a few more relatives to play the quiz.`;
+    question.textContent = tr(`Add a few more relatives to play the quiz.`);
     return;
   }
   if (quiz.index >= quiz.questions.length) {
     progress.textContent = ``;
-    question.textContent = `You got ${quiz.score} out of ${quiz.questions.length}!`;
-    next.textContent = `Play again`;
+    question.textContent = tr(`You got {0} out of {1}!`, quiz.score, quiz.questions.length);
+    next.textContent = tr(`Play again`);
     next.hidden = !1;
     next.onclick = startQuiz;
     return;
   }
   const { person, terms } = quiz.questions[quiz.index];
-  progress.textContent = `Question ${quiz.index + 1} of ${quiz.questions.length} · Score ${quiz.score}`;
-  question.textContent = `${family.nodes.get(focusId).name}, what do you call ${person.name}?`;
+  progress.textContent = tr(
+    `Question {0} of {1} · Score {2}`,
+    quiz.index + 1,
+    quiz.questions.length,
+    quiz.score,
+  );
+  question.textContent = tr(`{0}, what do you call {1}?`, family.nodes.get(focusId).name, person.name);
   // three wrong answers: other terms from this family first, then common ones
   const wrong = [];
   for (const candidate of [...shuffled(quiz.all.map((c) => c.terms)), ...shuffled(QUIZ_POOL)])
@@ -1471,10 +1512,10 @@ function showQuizQuestion() {
         [...options.children].find((other) => other.firstChild.textContent === terms[0]).className = `right`;
       correct && quiz.score++;
       feedback.textContent = correct
-        ? `Yes! ${person.name} is your ${terms[0]} (${terms[1]}).`
-        : `Not quite. ${person.name} is your ${terms[0]} (${terms[1]}).`;
+        ? tr(`Yes! {0} is your {1} ({2}).`, person.name, terms[0], terms[1])
+        : tr(`Not quite. {0} is your {1} ({2}).`, person.name, terms[0], terms[1]);
       quiz.index++;
-      next.textContent = quiz.index >= quiz.questions.length ? `See my score` : `Next`;
+      next.textContent = quiz.index >= quiz.questions.length ? tr(`See my score`) : tr(`Next`);
       next.hidden = !1;
       next.onclick = showQuizQuestion;
     };
@@ -1508,21 +1549,21 @@ byId(`dupesBtn`).onclick = () => {
   const out = byId(`dupesOut`),
     pairs = findDuplicates(),
     describe = (person) =>
-      family.relation(person.id)[1] + (person.birth ? `, born ${person.birth.slice(0, 4)}` : ``);
+      family.relation(person.id)[1] + (person.birth ? tr(`, born {0}`, person.birth.slice(0, 4)) : ``);
   out.replaceChildren();
-  if (!pairs.length) out.textContent = `No likely duplicates found.`;
+  if (!pairs.length) out.textContent = tr(`No likely duplicates found.`);
   for (const [first, second] of pairs) {
     const box = document.createElement(`div`),
       heading = document.createElement(`b`),
       detail = document.createElement(`p`);
     box.className = `entry`;
-    heading.textContent = `${first.name} appears twice`;
+    heading.textContent = tr(`{0} appears twice`, first.name);
     detail.textContent = `${describe(first)}\n${describe(second)}`;
     box.append(heading, detail);
     [first, second].forEach((person, index) => {
       const button = document.createElement(`button`);
       button.type = `button`;
-      button.textContent = index ? `Open second profile` : `Open first profile`;
+      button.textContent = index ? tr(`Open second profile`) : tr(`Open first profile`);
       button.onclick = () => {
         byId(`dupes`).close();
         openMemberDialog(`edit`, person);
@@ -1533,3 +1574,7 @@ byId(`dupesBtn`).onclick = () => {
   }
   byId(`dupes`).showModal();
 };
+
+// ---- Language switch (English / Telugu) ----
+byId(`langBtn`).textContent = lang === `te` ? `English` : `తెలుగు`;
+byId(`langBtn`).onclick = () => setLanguage(lang === `te` ? `en` : `te`);

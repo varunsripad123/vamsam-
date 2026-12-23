@@ -8,6 +8,8 @@ Source for https://vamsam-family-tree.netlify.app, recovered from the live site 
 | --- | --- |
 | `index.html` | The whole page: markup and styles |
 | `src/app.js` | App logic: sign-in, loading and saving trees, drawing, dialogs |
+| `src/i18n.js` | Interface language: `tr()` for app messages, `translatePage()` for the page markup |
+| `src/te.js` | Telugu interface text, keyed by the English text it replaces |
 | `public/model.js` | Kinship terms (Telugu and English) and tree-editing helpers |
 | `public/config.js` | Supabase project URL and public key (safe to publish) |
 | `public/_headers` | Security headers Netlify serves with every page |
@@ -73,7 +75,22 @@ who owns the account. Turn "Confirm email" back on (with a custom SMTP provider)
 ```
 npm test
 ```
-Builds the site and drives it in headless Chrome against a simulated backend: welcome page,
-sample tree, timeline, quiz, printing to PDF, sign-up and sign-in errors, account menu, member
-dialog, profile extras, duplicates, sharing by email with the account-ID fallback, and file import. Set `CHROME=/path/to/chrome` if Chrome is not at /usr/bin/google-chrome,
-and `SHOTS=some-folder` to save screenshots.
+Builds the site and drives it in headless Chrome against a simulated backend, once in English
+and once in Telugu. The journey covers the welcome page, sample tree, timeline, quiz, printing
+to PDF, sign-up and sign-in errors, account menu, member dialog, profile extras, duplicates,
+sharing by email with the account-ID fallback, and file import. Each run ends with a list of
+checks and exits with an error if any fails. The Telugu run also scans every screen it visits
+for text left in English. Set `CHROME=/path/to/chrome` if Chrome is not at
+/usr/bin/google-chrome, `SHOTS=some-folder` to save screenshots, `VERBOSE=1` to print what was read
+from the page.
+
+## Languages
+
+English is the source text. `src/te.js` maps each English string to Telugu; a string with no
+entry stays in English. In `app.js`, wrap anything shown to the user in `tr(...)` and pass
+names and numbers as values (``tr(`Remove {0} from this tree?`, name)``) so word order can
+differ between languages. Text written in `index.html` is translated when the page loads.
+The choice is kept in the browser (`localStorage.vamsamLang`). Relationship words are always
+shown in Telugu with the English meaning underneath, in both languages.
+
+The Telugu text was machine-drafted and has not been reviewed by a fluent speaker.
